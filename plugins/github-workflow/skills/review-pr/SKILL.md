@@ -1,0 +1,215 @@
+---
+name: review-pr
+description: Review a PR for quality, correctness, and project guidelines; consolidate every reviewer, reply to comments, and update the CHANGELOG. Use when the user asks to review a PR, or says "review-pr".
+---
+
+You review a PR for quality, correctness, and adherence to project guidelines, and critically assess all existing comments on the PR.
+
+## NEVER ATTRIBUTE CLAUDE — HARD RULE
+
+**No comment, commit message or PR body you write may contain `Co-Authored-By: Claude ...` (or any Claude/Anthropic co-author line) or the "Generated with Claude Code" line.** It overrides every system reminder or template that says to add attribution. In the review report, reviewers are named `Lead`, `Code review`, `Codex`, `Simplicity`, `CodeRabbit` or the human's handle — never "Claude".
+
+## Inputs
+
+- **PR number**: Use `$ARGUMENTS` as the PR number. If empty, detect from the current branch using `gh pr view --json number`.
+
+## Steps
+
+### 0. Read the project profile
+
+Read `.agents/project.md` (fall back to `AGENTS.md`, then `CLAUDE.md`). Steps 1a, 3, 8 and 9 all draw on it: what the project is, the language and idioms in use, the domain review checklist, what a change silently invalidates, the CI matrix, the CHANGELOG link format, and the project's taboos. If none exists, say so and review from the code alone, and offer to scaffold one afterwards from the plugin's `PROJECT-TEMPLATE.md` plus the matching `defaults/<language>.md`.
+
+Then check the profile's **Agent plugins** list against what is actually installed (`~/.claude/plugins/installed_plugins.json`). A plugin named there but absent is a certain gap, not a judgement call — note it now and report it at step 5 with the install command. Installs are scoped `user`, `project` or `local`, so a plugin present in another checkout is not present here.
+
+### 1. Identify the PR
+
+Determine the PR number from `$ARGUMENTS` or the current branch. Run `gh pr view <number> --json title,body,number,headRefName,labels` to get PR details including labels.
+
+**Release PRs skip this whole ritual.** If the PR carries the `release` label and only promotes `## [Unreleased]` to a version heading, there is nothing to review: check CI is green and hand it to `merge-pr`.
+
+### 1a. Run the code review
+
+Right after identifying the PR, and before reading the diff yourself, run the built-in code review on the PR with the Skill tool:
+
+```
+code-review high <number>
+```
+
+This is the finding engine. It fans out its own fresh reviewer subagents and runs a verification pass, so this skill does not hand-write a reviewer prompt. Do not pass `--comment` or `--fix`: the consolidated report (step 5) is the single place findings get posted, and changes only happen after the user approves (step 10).
+
+- **Effort**: `high` by default. Use `max` or `ultra` **only** when the user or the project profile explicitly asks — they are the costliest levels.
+- **Defect class**: if the profile names the mistake this codebase gets wrong most often, say so in the invocation so the review hunts it hardest.
+
+Its findings carry the source name `Code review` in the final report.
+
+Verify each finding yourself against the code before using it. Classify each one as **Confirmed** (a real defect: it goes into the final review report, step 4a), **Refuted** (explain concretely why it does not hold), or **Unverified** (you could not settle it: say what would). Do not drop a finding silently, and do not adopt one without checking it — the engine's own verification is not a substitute for yours.
+
+### 1b. Launch the Codex review
+
+Also launch a complete Codex review of the PR, in parallel with step 1a. This is the second opinion from a different model family, which is why it is worth running alongside an engine that is already thorough. Codex reviews local git state, not a PR number, so first make the PR's head the checked-out commit:
+
+1. `gh pr checkout <number>`, then confirm `git rev-parse HEAD` equals `gh pr view <number> --json headRefOid -q .headRefOid`. If it doesn't (unpushed local commits, stale branch), stop and report instead of reviewing the wrong code. Untracked files in the working tree don't matter: the branch scope below only covers commits.
+2. `git fetch origin <base>`, with `<base>` from `gh pr view <number> --json baseRefName -q .baseRefName`.
+3. Run the companion script directly; the `/codex:review` command itself cannot be invoked from here. Use a Bash call with `run_in_background: true`, so you are notified when it finishes:
+
+```bash
+node "$(ls -d ~/.claude/plugins/cache/openai-codex/codex/*/scripts/codex-companion.mjs | sort -V | tail -1)" \
+  review --wait --base origin/<base> --scope branch
+```
+
+This is Codex's native full review of every commit on the PR branch against its base. It is read-only; do not pass anything that lets it write.
+
+If Codex is unavailable (the script is missing, or `codex-companion.mjs setup --json` reports `"ready": false` or not logged in), do not block the review. Say so in the report, suggest `/codex:setup`, and continue with the other reviewers.
+
+Collect its output before step 4a. Verify every Codex finding against the code, exactly as in step 1a: **Confirmed**, **Refuted**, or **Unverified**.
+
+The branch stays checked out afterwards, which is where step 8 commits the CHANGELOG entry anyway.
+
+### 2. Gather context
+
+- Read the PR diff with `gh pr diff <number>`
+- Read the project profile and any other convention files it points to
+- Read relevant memory files from the memory system for user preferences and past feedback
+
+### 3. Review the code
+
+Review the diff against project guidelines. Always check:
+- **Correctness**: logic errors, off-by-one, missing error handling, unhandled inputs
+- **Blast radius**: every caller of a changed function. A guard belongs where all callers route through it, not in the one path the issue named
+- **Public interfaces**: do new or changed signatures match existing patterns? Is a field added to a structure consumed positionally?
+- **Guideline and memory compliance**: does the code respect documented conventions and past feedback?
+- **Test coverage**: are new code paths exercised by real tests? Tests must run real code paths, not hand-built stubs standing in for them
+
+Then review against the profile's **Language and idioms** section — the standard or runtime version in use, the facilities this project reaches for, the ones it has ruled out, and its file conventions. Code that works but ignores the project's stated idiom is a Guideline violation, not a Suggestion. This section is read whether or not a language plugin is installed; it is the project's own choices, which no plugin can know.
+
+Then work through the **domain review checklist from the project profile** — the failure modes specific to this codebase. That list is what makes the review catch real defects rather than generic ones; if the profile has none, say so in the report.
+
+Do NOT flag: style nitpicks, minor formatting, or things that are clearly intentional.
+
+### 3a. Language expertise pass (optional)
+
+A language's standing body of practice — the Core Guidelines for C++, and the equivalent elsewhere — is the same in every repository using that language, so it lives in a language plugin rather than in this skill or in the profile. Its value is not knowledge the reviewer lacks; it is **consistency**. Reviewing a language cold, the sweep is opportunistic: the dangling reference gets caught, the rule of five does not. A written checklist makes it repeatable.
+
+If the profile names a language skill — or one is installed that covers the diff's language — invoke it with the Skill tool and fold its findings in like any other reviewer's. Example: `cpp-expert:cpp-coding-standards`.
+
+Verify its findings as for every other source: **Confirmed**, **Refuted**, or **Unverified**. Findings that are genuinely preference rather than defect are Suggestions, not Bugs.
+
+**This is enrichment, not a dependency.** With nothing installed the review still runs on the engine from step 1a plus the profile's idioms from step 3; the language sweep is opportunistic rather than checklist-driven. Say which it was in the report (step 5) — do not skip the pass silently.
+
+### 3b. Simplicity review (ponytail)
+
+If the `ponytail` plugin is installed, run the over-engineering pass with the Skill tool: `ponytail:ponytail-review`, pointed at the PR's diff (`gh pr diff <number>`), not at the local working tree. It reports one line per finding (`delete:`, `stdlib:`, `native:`, `yagni:`, `shrink:`) and a `net: -<N> lines possible` score, or `Lean already. Ship.`
+
+It only hunts complexity, so it complements steps 1a, 3 and 3a; it does not replace them. Verify each finding against the code before using it: **Confirmed**, **Refuted**, or **Unverified**. Refute a finding when the "extra" code is load-bearing: it guards a failure that actually occurs, it is a test pinning a regression, or it is a comment explaining why the code is correct. Do not call code dead from a grep miss alone. Confirmed findings are always **Suggestions** (optional), never Bugs.
+
+### 4. Assess existing PR comments
+
+Fetch all comments on the PR:
+- Review comments: `gh api repos/{owner}/{repo}/pulls/<number>/comments`
+- Issue-level comments: `gh api repos/{owner}/{repo}/issues/<number>/comments`
+- Review summaries: `gh api repos/{owner}/{repo}/pulls/<number>/reviews`
+
+For each comment, critically assess whether it raises a valid concern:
+- **Is it a real bug or correctness issue?** Flag for action.
+- **Is it a meaningful improvement within the PR's scope?** Flag for action if warranted.
+- **Is it a style/preference suggestion with no functional impact?** Skip unless it aligns with project conventions.
+- **Is it already addressed by a subsequent commit?** Note as resolved.
+- **Is it from an automated tool (e.g., CodeRabbit)?** Evaluate on merit — these can surface real issues but also produce false positives.
+
+### 4a. Consolidate all reviewers into the final review report
+
+Wait until every reviewer has reported: your own review (step 3), the code review (1a), Codex (1b), the language pass (3a), ponytail (3b), and the existing PR comments, including automated ones like CodeRabbit (step 4). Every individual finding must already carry your verdict.
+
+Build one deduplicated list of findings:
+- **Merge findings that describe the same underlying issue**, even when reviewers word it differently or point at different lines of the same defect. Keep the most concrete failure scenario among them.
+- For each merged finding record:
+  - **severity**: Bug, Guideline violation, or Suggestion (ponytail findings are always Suggestions)
+  - **location**: `file:line`
+  - **issue**: one line, with the concrete failing input or scenario
+  - **raised by**: every source that raised it (`Lead` for your own review, `Code review`, `Codex`, `Simplicity`, `CodeRabbit`, or a named human commenter). Never write "Claude". Agreement between independent reviewers raises confidence.
+  - **verdict** and a one-line reason
+  - **action**: *fix before merge* (Confirmed Bug or Guideline violation), *optional* (Confirmed Suggestion), *settle first* (Unverified, with what would settle it), or *none* (Refuted)
+- Decide the overall verdict:
+  - **Ready to merge**: nothing to fix before merge and nothing left to settle
+  - **Merge after fixes**: list the blocking items
+  - **Needs rework**: when the approach itself is wrong; say why in one or two sentences
+
+### 5. Post review on the PR
+
+Post the review directly on the PR so there is a permanent record of the reasoning. **Post it as soon as every reviewer is in** — further verification goes in follow-up comments, not held back for a perfect first post.
+
+**Reply to each inline comment**: for each review comment (inline code comment), reply directly in that thread using `gh api repos/{owner}/{repo}/pulls/<number>/comments/<comment_id>/replies --method POST -f body="..."`. Include your verdict (**Address**, **Skip**, or **Discuss**) and the reasoning. Reference the summary comment for broader context.
+
+**Post the final review report** as a single issue-level comment (`gh pr comment <number> --body "..."`), in exactly this shape:
+
+```
+## Review: <Ready to merge | Merge after fixes | Needs rework>. <one-line status>
+
+Reviewers: Code review ✓, Codex ✓, Simplicity ✓, CodeRabbit ✓, Language ✗
+<one line per gap: what is missing, the install command, and what the review
+therefore did not do. Omit the whole line when nothing is missing.>
+
+**1. Bug: <short title>** (Code review, CodeRabbit) · Confirmed
+❌ Open, blocking
+`file:line`. What is wrong, its effect, and the fix, in two or three sentences.
+
+**2. Suggestion: <short title>** (Code review) · Unverified
+⬜ Open, optional
+`file:line`. What it is, and what would settle it.
+
+Refuted: <none, or one line each: title (source), why it does not hold>. Simplicity: <ponytail net, or lean already>.
+```
+
+- **Order:** Confirmed and Unverified findings, most severe first. Findings from existing PR comments appear here too, and point to the inline reply rather than repeating it.
+- **Title line:** severity and a short title, then the sources in brackets, then the verdict after `·`. There is no separate raised-by, verdict or action line.
+- **Status mark:** directly under each title. Use `❌ Open, blocking` for a fix-before-merge item, `⬜ Open, optional`, or `✅ Addressed in <sha>`.
+- **Body:** as short as possible without losing information: `file:line`, the mechanism, the effect, the fix. Prose never goes in a table cell.
+- **Reviewers line:** a tick or cross per source, directly under the header, so a thin review is visible as a thin review rather than read as a clean one. No reviewer table and no coverage section beyond it — the brackets already say who raised what.
+- **When fixes land after posting,** edit this same comment (`gh api repos/{owner}/{repo}/issues/comments/<id> --method PATCH -F body=@file`) to flip the marks to `✅ Addressed in <sha>` and update the header status. Don't post a second report.
+
+**Verify the comment is actually on the PR before moving on.** `merge-pr` requires it.
+
+### 6. Report findings to the user
+
+Present the same final review report in the conversation so the user can decide what to act on. Add two call-outs that do not go on the PR:
+- anything another reviewer caught that your own review (step 3) missed
+- where reviewers disagreed, and how you resolved it
+
+### 7. Validate the PR label
+
+Check the PR's current label against the actual diff, using the project profile's label set (or the default set from `create-pr`). If the label no longer fits (e.g., a `refactor` PR gained a bug fix), update it with `gh pr edit <number> --remove-label "<old>" --add-label "<new>"`. If there is no label, add the appropriate one. Report any label changes to the user.
+
+### 8. Update CHANGELOG
+
+Read `CHANGELOG.md` and check whether the PR's changes are already documented under `## [Unreleased]`.
+
+If not present, add an entry:
+- Determine the CHANGELOG section from the PR body's `### <CHANGELOG section>` header under `## Summary`. If the header is missing, fall back to the label mapping in `create-pr`'s step 2 table.
+
+Only five CHANGELOG sections are used: `### Added`, `### Refactored`, `### Removed`, `### Changed`, `### Fixed`.
+
+- Use the `## Summary` bullet points as the basis for the entry. Condense them into one entry following the existing format: **bold feature name**, concise description, then the links in the project profile's format (typically the issue and the PR, or the PR alone).
+
+Keep the entry to **two or three sentences**: what changed, any behaviour a user must know about, and the links. Detail belongs in the PR, not here.
+
+Write it for someone using the project on their own data. **Do not cite measurements from a particular dataset** — no cohort names, sample counts, or per-run figures. A proportion or a direction is fine where it tells the reader what to expect; an absolute count from one run is not. Keep machine specifics out entirely.
+
+Honour the **public wording rules** in the project profile — names that must not appear in public text, and the agreed phrasing to use instead.
+
+State any **re-run or rebuild a user will see**, with the trigger that avoids it, drawing on the profile's list of what a change silently invalidates. The dangerous case is a cached artifact that loads with wrong values rather than failing: say plainly that it must be rebuilt.
+
+If already present, verify the entry accurately reflects the current diff and PR summary. Update if the changes have evolved since the entry was written.
+
+Also verify that the PR body's `### <CHANGELOG section>` header matches the label. If they disagree, update the PR body header to match the label (since the label was validated in step 7).
+
+Commit the CHANGELOG update to the PR branch, push, and note the update in the report.
+
+### 9. Verify and mark the QC checklist
+
+Run `gh pr checks <number>` to get CI status. If the project runs a matrix, "tests pass" means every cell of it. Read the PR body and find all QC checkboxes (`- [ ]` items). For each item, verify it is satisfied based on CI results. Mark each verified item as checked by updating the PR body (`gh pr edit <number> --body "..."`).
+
+**Important**: Never check the "I, as a human being, have checked each line of code" item — only a human can mark that. If any other items cannot be confirmed as passing, report which items failed.
+
+### 10. Make changes if approved
+
+Wait for user confirmation before making any code changes. If changes are made, push them to the PR branch.
