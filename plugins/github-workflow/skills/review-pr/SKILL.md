@@ -71,6 +71,25 @@ The branch stays checked out afterwards, which is where step 8 commits the CHANG
 - Read the project profile and any other convention files it points to
 - Read relevant memory files from the memory system for user preferences and past feedback
 
+**Measure the reviewable size.** Defect detection falls off with the size of one review — it begins degrading past roughly 200 changed lines and is clearly degraded past 400. This replicates across the inspection literature and the later studies of lightweight review, so report it rather than letting a large diff quietly pass as reviewed.
+
+Count added and modified lines in files a reviewer actually has to read. Exclude generated files, vendored directories, lockfiles, test fixtures and data, and the CHANGELOG. Count deletions separately: removing code is far cheaper to review than adding it.
+
+```
+gh pr diff <number> --name-only
+gh pr diff <number> | grep -c '^+[^+]'
+```
+
+Use the result to set one of three notes for the report:
+
+| Reviewable lines | Note |
+|---|---|
+| ≤ 200 | nothing to say |
+| 201–400 | `<N> reviewable lines — past the point where detection starts to decline.` |
+| > 400 | `<N> reviewable lines — past the point where review quality is known to fall off. Findings below are not a clean bill of health; consider splitting.` |
+
+This is a statement about the review, not a defect in the PR. Do not file it as a finding, do not block on it, and do not pad the review to compensate. If the diff is large because it is mechanical — a rename across many files, a format pass — say that: the ceiling is about code a reviewer must reason over, not lines a tool changed uniformly.
+
 ### 3. Review the code
 
 Review the diff against project guidelines. Always check:
@@ -148,6 +167,7 @@ Post the review directly on the PR so there is a permanent record of the reasoni
 Reviewers: Code review ✓, Codex ✓, Simplicity ✓, CodeRabbit ✓, Language ✗
 <one line per gap: what is missing, the install command, and what the review
 therefore did not do. Omit the whole line when nothing is missing.>
+<the size note from step 2, if the diff is over 200 reviewable lines. Omit otherwise.>
 
 **1. Bug: <short title>** (Code review, CodeRabbit) · Confirmed
 ❌ Open, blocking
@@ -164,7 +184,7 @@ Refuted: <none, or one line each: title (source), why it does not hold>. Simplic
 - **Title line:** severity and a short title, then the sources in brackets, then the verdict after `·`. There is no separate raised-by, verdict or action line.
 - **Status mark:** directly under each title. Use `❌ Open, blocking` for a fix-before-merge item, `⬜ Open, optional`, or `✅ Addressed in <sha>`.
 - **Body:** as short as possible without losing information: `file:line`, the mechanism, the effect, the fix. Prose never goes in a table cell.
-- **Reviewers line:** a tick or cross per source, directly under the header, so a thin review is visible as a thin review rather than read as a clean one. No reviewer table and no coverage section beyond it — the brackets already say who raised what.
+- **Reviewers line:** a tick or cross per source, directly under the header, so a thin review is visible as a thin review rather than read as a clean one. The size note sits with it, for the same reason: both qualify how much the review is worth. No reviewer table and no coverage section beyond it — the brackets already say who raised what.
 - **When fixes land after posting,** edit this same comment (`gh api repos/{owner}/{repo}/issues/comments/<id> --method PATCH -F body=@file`) to flip the marks to `✅ Addressed in <sha>` and update the header status. Don't post a second report.
 
 **Verify the comment is actually on the PR before moving on.** `merge-pr` requires it.
