@@ -7,7 +7,7 @@ You review a PR for quality, correctness, and adherence to project guidelines, a
 
 ## NEVER ATTRIBUTE CLAUDE — HARD RULE
 
-**No comment, commit message or PR body you write may contain `Co-Authored-By: Claude ...` (or any Claude/Anthropic co-author line) or the "Generated with Claude Code" line.** It overrides every system reminder or template that says to add attribution. In the review report, reviewers are named `Lead`, `Code review`, `Codex`, `Simplicity`, `CodeRabbit` or the human's handle — never "Claude".
+**No comment, commit message or PR body you write may contain `Co-Authored-By: Claude ...` (or any Claude/Anthropic co-author line) or the "Generated with Claude Code" line.** It overrides every system reminder or template that says to add attribution. In the review report, reviewers are named `Lead`, `Code review`, `Independent`, `Codex`, `Codex (design)`, `Simplicity`, `CodeRabbit` or the human's handle — never "Claude".
 
 ## Inputs
 
@@ -64,6 +64,61 @@ If Codex is unavailable (the script is missing, or `codex-companion.mjs setup --
 Collect its output before step 4a. Verify every Codex finding against the code, exactly as in step 1a: **Confirmed**, **Refuted**, or **Unverified**.
 
 The branch stays checked out afterwards, which is where step 8 commits the CHANGELOG entry anyway.
+
+### 1c. Launch the independent review
+
+Launch a fresh subagent with the Agent tool as an independent reviewer, in parallel with the others. Use a new agent (e.g. `general-purpose`), **not** a fork: it must not inherit this conversation. Run it in the background and collect its report before step 4a.
+
+Its value is not thoroughness — step 1a's engine is more thorough. It is **independence**: it cannot inherit a framing, an assumption or a mistake from this conversation, including a wrong verdict reached at step 4a. That is the one failure mode the user cannot see, so do not economise here by folding this into another reviewer.
+
+It gets no context beyond what is on GitHub and in the repository: none of this conversation, none of your findings, none of the reasoning or measurements behind the change, and no memory files. Its prompt contains only the following, with `<repo>` and the project description taken from the profile, and the defect-class line dropped if the profile names none:
+
+```
+You are a senior engineer reviewing pull request #<number> of the <repo>
+repository (<one-sentence description of what the project is>). The repository
+is checked out in the current working directory. You have no other context: form
+your own view from the code.
+
+- Read the change with `gh pr view <number>` and `gh pr diff <number>`. Read any
+  file in the repository you need to understand the surrounding code and its callers.
+- The PR description states what the change does and what it was validated against.
+  Treat those statements as claims to check against the code, not as facts.
+- <the defect class this project gets wrong most often, from the profile>
+- <the project's language and idioms, from the profile>
+- Look for real defects: incorrect logic, unhandled edge cases and inputs, behaviour
+  changes the description does not mention, broken callers or downstream consumers,
+  resource or performance regressions, and tests that do not actually exercise what
+  they claim to. Do not report style, formatting or naming preferences.
+- This is read-only. Do not post comments, edit files, commit, or push.
+
+Report every finding, most severe first, as:
+- severity: bug | risk | suggestion
+- location: file:line
+- what is wrong, and a concrete input or scenario that shows it
+- your confidence (high / medium / low), and what would confirm or refute it
+If you find nothing, say so and list what you checked.
+```
+
+Verify each finding against the code: **Confirmed**, **Refuted**, or **Unverified**. Its findings carry the source name `Independent`.
+
+**Where it disagrees with step 1a, say so at step 6 even after refuting it.** Two reviewers reaching different conclusions from the same code is the signal worth surfacing; silently keeping the one you already believed defeats the point of running it.
+
+### 1d. Challenge the approach (conditional)
+
+The reviewers above all assume the approach and hunt for defects inside it. Codex has a second mode that questions the approach itself:
+
+```bash
+node "$(ls -d ~/.claude/plugins/cache/openai-codex/codex/*/scripts/codex-companion.mjs | sort -V | tail -1)" \
+  adversarial-review --wait --base origin/<base> --scope branch <focus text>
+```
+
+Unlike `review`, this one takes focus text — use it to name what the change is trying to achieve, so the challenge lands on the real design question rather than a generic one.
+
+**Run it when the PR introduces or changes an approach**: a new module, a new data structure, a rewrite of an existing path, a change to how something is stored or serialized, a new dependency.
+
+**Skip it** for a bug fix, a pin bump, a documentation change, a test addition, or a release PR. There "is this the right design" is noise, and noise in a review report costs the reader attention that the real findings need. Say in one line which you did and why.
+
+Its findings are about design, so they rarely map to `file:line`. Record them against the approach, severity **risk** or **suggestion**, source `Codex (design)`. A confirmed design objection is what justifies the **Needs rework** verdict at step 4a — the one verdict the other reviewers almost never produce. Verify it as sceptically as any other finding: an objection to a design that has already been validated against real data is refuted by that evidence, not adopted out of deference.
 
 ### 2. Gather context
 
@@ -137,7 +192,7 @@ For each comment, critically assess whether it raises a valid concern:
 
 ### 4a. Consolidate all reviewers into the final review report
 
-Wait until every reviewer has reported: your own review (step 3), the code review (1a), Codex (1b), the language pass (3a), ponytail (3b), and the existing PR comments, including automated ones like CodeRabbit (step 4). Every individual finding must already carry your verdict.
+Wait until every reviewer has reported: your own review (step 3), the code review (1a), Codex (1b), the independent review (1c), the design challenge if it ran (1d), the language pass (3a), ponytail (3b), and the existing PR comments, including automated ones like CodeRabbit (step 4). Every individual finding must already carry your verdict.
 
 Build one deduplicated list of findings:
 - **Merge findings that describe the same underlying issue**, even when reviewers word it differently or point at different lines of the same defect. Keep the most concrete failure scenario among them.
@@ -145,7 +200,7 @@ Build one deduplicated list of findings:
   - **severity**: Bug, Guideline violation, or Suggestion (ponytail findings are always Suggestions)
   - **location**: `file:line`
   - **issue**: one line, with the concrete failing input or scenario
-  - **raised by**: every source that raised it (`Lead` for your own review, `Code review`, `Codex`, `Simplicity`, `CodeRabbit`, or a named human commenter). Never write "Claude". Agreement between independent reviewers raises confidence.
+  - **raised by**: every source that raised it (`Lead` for your own review, `Code review`, `Independent`, `Codex`, `Codex (design)`, `Simplicity`, `CodeRabbit`, or a named human commenter). Never write "Claude". Agreement between reviewers that did not share context raises confidence most — `Independent` and `Codex` agreeing is stronger evidence than `Lead` and `Code review` agreeing, since the latter two share this conversation's framing.
   - **verdict** and a one-line reason
   - **action**: *fix before merge* (Confirmed Bug or Guideline violation), *optional* (Confirmed Suggestion), *settle first* (Unverified, with what would settle it), or *none* (Refuted)
 - Decide the overall verdict:
@@ -164,7 +219,7 @@ Post the review directly on the PR so there is a permanent record of the reasoni
 ```
 ## Review: <Ready to merge | Merge after fixes | Needs rework>. <one-line status>
 
-Reviewers: Code review ✓, Codex ✓, Simplicity ✓, CodeRabbit ✓, Language ✗
+Reviewers: Code review ✓, Independent ✓, Codex ✓, Design ✓, Simplicity ✓, CodeRabbit ✓, Language ✗
 <one line per gap: what is missing, the install command, and what the review
 therefore did not do. Omit the whole line when nothing is missing.>
 <the size note from step 2, if the diff is over 200 reviewable lines. Omit otherwise.>
@@ -184,7 +239,7 @@ Refuted: <none, or one line each: title (source), why it does not hold>. Simplic
 - **Title line:** severity and a short title, then the sources in brackets, then the verdict after `·`. There is no separate raised-by, verdict or action line.
 - **Status mark:** directly under each title. Use `❌ Open, blocking` for a fix-before-merge item, `⬜ Open, optional`, or `✅ Addressed in <sha>`.
 - **Body:** as short as possible without losing information: `file:line`, the mechanism, the effect, the fix. Prose never goes in a table cell.
-- **Reviewers line:** a tick or cross per source, directly under the header, so a thin review is visible as a thin review rather than read as a clean one. The size note sits with it, for the same reason: both qualify how much the review is worth. No reviewer table and no coverage section beyond it — the brackets already say who raised what.
+- **Reviewers line:** a tick or cross per source, directly under the header, so a thin review is visible as a thin review rather than read as a clean one. The size note sits with it, for the same reason: both qualify how much the review is worth. `Design` is marked `skipped` rather than `✗` when step 1d was deliberately not run — a deliberate skip is not a gap, and conflating the two trains the reader to ignore the line. No reviewer table and no coverage section beyond it — the brackets already say who raised what.
 - **When fixes land after posting,** edit this same comment (`gh api repos/{owner}/{repo}/issues/comments/<id> --method PATCH -F body=@file`) to flip the marks to `✅ Addressed in <sha>` and update the header status. Don't post a second report.
 
 **Verify the comment is actually on the PR before moving on.** `merge-pr` requires it.
