@@ -54,13 +54,21 @@ leaking into a Python repo's review.
 `/code-review`, which every install already has, so `github-workflow` works on its
 own — install it without a language plugin and the review still reviews. What the
 plugin adds around that engine is the second opinion from a different model family
-(Codex), the simplicity pass (ponytail), the language checklist, the merit
-assessment of existing PR comments, and the verdict-per-finding consolidation into
-one posted report.
+(Codex), an independent reader launched without this conversation's context, a
+challenge aimed at the approach rather than the code inside it, the simplicity pass
+(ponytail), the language checklist, the merit assessment of existing PR comments,
+and the verdict-per-finding consolidation into one posted report.
 
-Every reviewer except the engine is optional. Each one absent is skipped, counted
-on the report's `Reviewers:` line with a cross, and named with its install command
-— so a thin review reads as a thin review instead of a clean one.
+Every reviewer is counted on the report's `Reviewers:` line, so a thin review reads
+as a thin review instead of a clean one. They are not all alike:
+
+- The **engine** and the **independent reader** need no install — one ships with
+  Claude Code, the other is a subagent — so they cannot be absent.
+- **Codex**, the **design challenge**, **ponytail** and the **language checklist**
+  each need a plugin. An absent one gets a cross and its install command.
+- The **design challenge** is additionally conditional on the change: it is marked
+  `skipped` for a fix, a bump, a docs change or a release, because a deliberate
+  skip is not a gap and marking it as one teaches the reader to ignore the line.
 
 ## Using github-workflow in a project
 
