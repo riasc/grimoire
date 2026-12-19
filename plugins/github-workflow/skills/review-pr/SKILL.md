@@ -69,7 +69,9 @@ The branch stays checked out afterwards, which is where step 8 commits the CHANG
 
 Launch a fresh subagent with the Agent tool as an independent reviewer, in parallel with the others. Use a new agent (e.g. `general-purpose`), **not** a fork: it must not inherit this conversation. Run it in the background and collect its report before step 4a.
 
-Its value is not thoroughness — step 1a's engine is more thorough. It is **independence**: it cannot inherit a framing, an assumption or a mistake from this conversation, including a wrong verdict reached at step 4a. That is the one failure mode the user cannot see, so do not economise here by folding this into another reviewer.
+Its value is not thoroughness — step 1a's engine is more thorough. It is **independent discovery**: it cannot inherit a framing, an assumption or a mistake from this conversation, so it can find what every reviewer sharing your context was primed to miss. That is the one failure mode the user cannot see, so do not economise here by folding this into another reviewer.
+
+Be exact about what it does not buy. It reports before step 4a and you adjudicate its findings, so it is no check on your own verdict: a finding you refute wrongly dies with your refutation. Independence in discovery, not in judgement — which is what the disagreement rule below exists to compensate for.
 
 It gets no context beyond what is on GitHub and in the repository: none of this conversation, none of your findings, none of the reasoning or measurements behind the change, and no memory files. Its prompt contains only the following, with `<repo>` and the project description taken from the profile, and the defect-class line dropped if the profile names none:
 
@@ -103,6 +105,8 @@ Verify each finding against the code: **Confirmed**, **Refuted**, or **Unverifie
 
 **Where it disagrees with step 1a, say so at step 6 even after refuting it.** Two reviewers reaching different conclusions from the same code is the signal worth surfacing; silently keeping the one you already believed defeats the point of running it.
 
+**And when you refute one of its findings that would have been a Bug, the PR report keeps it.** Carry it in the numbered list as `⬜ Open, unresolved` with its original failure scenario intact, not compressed into one line of the `Refuted:` line. You are the only judge of its findings, so the record has to show what was dismissed and on what grounds — a refutation the reader cannot check is indistinguishable from a reviewer you overruled because it disagreed with you.
+
 ### 1d. Challenge the approach (conditional)
 
 The reviewers above all assume the approach and hunt for defects inside it. Codex has a second mode that questions the approach itself:
@@ -126,24 +130,21 @@ Its findings are about design, so they rarely map to `file:line`. Record them ag
 - Read the project profile and any other convention files it points to
 - Read relevant memory files from the memory system for user preferences and past feedback
 
-**Measure the reviewable size.** Defect detection falls off with the size of one review — it begins degrading past roughly 200 changed lines and is clearly degraded past 400. This replicates across the inspection literature and the later studies of lightweight review, so report it rather than letting a large diff quietly pass as reviewed.
+**Measure the reviewable size.** Defect detection falls off with the size of one review — it begins degrading past roughly 200 changed lines and is clearly degraded past 400, which replicates across the inspection literature and the later studies of lightweight review. **Those are human-reviewer numbers**: nothing has calibrated them against an agent review, so carry them as a borrowed heuristic worth telling the reader about, not as a measurement of this workflow.
 
-Count added and modified lines in files a reviewer actually has to read. Exclude generated files, vendored directories, lockfiles, test fixtures and data, and the CHANGELOG. Count deletions separately: removing code is far cheaper to review than adding it.
+Count what a reviewer has to reason over, which means excluding generated files, vendored directories, lockfiles, fixtures and data, and the CHANGELOG. Do that by pathspec, not by eye — `--numstat` gives additions and deletions per file in one pass, and the exclusions have to reach the command or they do not happen:
 
+```bash
+git diff --numstat origin/<base>...HEAD -- . \
+  ':(exclude)CHANGELOG.md' ':(exclude)*.lock' ':(exclude)*-lock.json' \
+  ':(exclude)**/vendor/**' ':(exclude)**/fixtures/**' ':(exclude)**/testdata/**'
 ```
-gh pr diff <number> --name-only
-gh pr diff <number> | grep -c '^+[^+]'
-```
 
-Use the result to set one of three notes for the report:
+Sum the first column for the reviewable total and keep the second separate: removing code is far cheaper to review than adding it. Add any exclusion the repository needs — the list above is a starting point, and a path you exclude is one you say you excluded.
 
-| Reviewable lines | Note |
-|---|---|
-| ≤ 200 | nothing to say |
-| 201–400 | `<N> reviewable lines — past the point where detection starts to decline.` |
-| > 400 | `<N> reviewable lines — past the point where review quality is known to fall off. Findings below are not a clean bill of health; consider splitting.` |
+Report `> 400` as `<N> reviewable lines — past the point where review quality is known to fall off. Findings below are not a clean bill of health; consider splitting.`, and `201–400` as `<N> reviewable lines — past the point where detection starts to decline.` At 200 or below, say nothing.
 
-This is a statement about the review, not a defect in the PR. Do not file it as a finding, do not block on it, and do not pad the review to compensate. If the diff is large because it is mechanical — a rename across many files, a format pass — say that: the ceiling is about code a reviewer must reason over, not lines a tool changed uniformly.
+This qualifies the review, not the PR: never a finding, never a block, never a reason to pad. If the diff is large because it is mechanical — a rename across many files, a format pass — say so.
 
 ### 3. Review the code
 
@@ -197,12 +198,12 @@ Wait until every reviewer has reported: your own review (step 3), the code revie
 Build one deduplicated list of findings:
 - **Merge findings that describe the same underlying issue**, even when reviewers word it differently or point at different lines of the same defect. Keep the most concrete failure scenario among them.
 - For each merged finding record:
-  - **severity**: Bug, Guideline violation, or Suggestion (ponytail findings are always Suggestions)
-  - **location**: `file:line`
+  - **severity**: Bug, Guideline violation, **Design objection**, or Suggestion (ponytail findings are always Suggestions). A confirmed Design objection is the approach being wrong, so it blocks like a Bug — never fold one into a Suggestion to avoid that, which is the one mislabelling that lets a **Needs rework** PR through `merge-pr`'s gate.
+  - **location**: `file:line`, or `the approach` for a Design objection that does not sit at one
   - **issue**: one line, with the concrete failing input or scenario
   - **raised by**: every source that raised it (`Lead` for your own review, `Code review`, `Independent`, `Codex`, `Codex (design)`, `Simplicity`, `CodeRabbit`, or a named human commenter). Never write "Claude". Agreement between reviewers that did not share context raises confidence most — `Independent` and `Codex` agreeing is stronger evidence than `Lead` and `Code review` agreeing, since the latter two share this conversation's framing.
   - **verdict** and a one-line reason
-  - **action**: *fix before merge* (Confirmed Bug or Guideline violation), *optional* (Confirmed Suggestion), *settle first* (Unverified, with what would settle it), or *none* (Refuted)
+  - **action**: *fix before merge* (Confirmed Bug, Guideline violation or Design objection), *optional* (Confirmed Suggestion), *settle first* (Unverified, with what would settle it, and a refuted Bug the independent review still disputes), or *none* (Refuted)
 - Decide the overall verdict:
   - **Ready to merge**: nothing to fix before merge and nothing left to settle
   - **Merge after fixes**: list the blocking items
@@ -237,7 +238,7 @@ Refuted: <none, or one line each: title (source), why it does not hold>. Simplic
 
 - **Order:** Confirmed and Unverified findings, most severe first. Findings from existing PR comments appear here too, and point to the inline reply rather than repeating it.
 - **Title line:** severity and a short title, then the sources in brackets, then the verdict after `·`. There is no separate raised-by, verdict or action line.
-- **Status mark:** directly under each title. Use `❌ Open, blocking` for a fix-before-merge item, `⬜ Open, optional`, or `✅ Addressed in <sha>`.
+- **Status mark:** directly under each title. Use `❌ Open, blocking` for a fix-before-merge item — a confirmed Design objection is one — `⬜ Open, optional`, `⬜ Open, unresolved` for something still to settle, or `✅ Addressed in <sha>`.
 - **Body:** as short as possible without losing information: `file:line`, the mechanism, the effect, the fix. Prose never goes in a table cell.
 - **Reviewers line:** a tick or cross per source, directly under the header, so a thin review is visible as a thin review rather than read as a clean one. The size note sits with it, for the same reason: both qualify how much the review is worth. `Design` is marked `skipped` rather than `✗` when step 1d was deliberately not run — a deliberate skip is not a gap, and conflating the two trains the reader to ignore the line. No reviewer table and no coverage section beyond it — the brackets already say who raised what.
 - **When fixes land after posting,** edit this same comment (`gh api repos/{owner}/{repo}/issues/comments/<id> --method PATCH -F body=@file`) to flip the marks to `✅ Addressed in <sha>` and update the header status. Don't post a second report.

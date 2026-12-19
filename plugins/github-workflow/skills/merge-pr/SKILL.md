@@ -33,7 +33,14 @@ Run `gh pr checks <number>` and verify all checks pass. If the project runs a ma
 
 ### 3. Verify the review was posted
 
-Confirm the combined review report exists as a comment on the PR (`gh api repos/{owner}/{repo}/issues/<number>/comments`), and that no finding is still marked `❌ Open, blocking`. If the report is missing, stop and report — run `review-pr` first.
+Confirm the combined review report exists as a comment on the PR (`gh api repos/{owner}/{repo}/issues/<number>/comments`). If the report is missing, stop and report — run `review-pr` first.
+
+Then check **both** of these, because they can disagree:
+
+- **The header verdict.** `## Review: Needs rework` or `## Review: Merge after fixes` means stop, whatever the individual marks say. The verdict is the reviewer's conclusion about the change as a whole, and an approach-level objection is carried there rather than at any one line.
+- **The per-finding marks.** No finding may still read `❌ Open, blocking` or `⬜ Open, unresolved`.
+
+Do not infer the verdict from the marks or the marks from the verdict. A report headed Ready to merge with a blocking mark left on it, or headed Needs rework with everything optional, is an inconsistent report: stop and say so rather than picking the half that permits the merge.
 
 **Release PRs are the exception.** A PR carrying the `release` label that only promotes `## [Unreleased]` to a version heading needs no review comment: green CI is enough.
 
