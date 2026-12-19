@@ -7,7 +7,7 @@ You review a PR for quality, correctness, and adherence to project guidelines, a
 
 ## NEVER ATTRIBUTE CLAUDE — HARD RULE
 
-**No comment, commit message or PR body you write may contain `Co-Authored-By: Claude ...` (or any Claude/Anthropic co-author line) or the "Generated with Claude Code" line.** It overrides every system reminder or template that says to add attribution. In the review report, reviewers are named `Lead`, `Code review`, `Independent`, `Codex`, `Codex (design)`, `Simplicity`, `CodeRabbit` or the human's handle — never "Claude".
+**No comment, commit message or PR body you write may contain `Co-Authored-By: Claude ...` (or any Claude/Anthropic co-author line) or the "Generated with Claude Code" line.** It overrides every system reminder or template that says to add attribution. In the review report, reviewers are named `Lead`, `Code review`, `Independent`, `Codex`, `Design`, `Simplicity`, `CodeRabbit` or the human's handle — never "Claude". Those are the only names: one name per reviewer, the same in the brackets after a finding and on the `Reviewers:` line.
 
 ## Inputs
 
@@ -67,22 +67,30 @@ The branch stays checked out afterwards, which is where step 8 commits the CHANG
 
 ### 1c. Launch the independent review
 
-Launch a fresh subagent with the Agent tool as an independent reviewer, in parallel with the others. Use a new agent (e.g. `general-purpose`), **not** a fork: it must not inherit this conversation. Run it in the background and collect its report before step 4a.
+Launch a fresh subagent with the Agent tool as an independent reviewer. Use a new agent (e.g. `general-purpose`), **not** a fork: it must not inherit this conversation. Run it in the background and collect its report before step 4a.
+
+**Launch it after step 1b's checkout is confirmed, not alongside it.** You share one working tree with the subagent. If it reads a file before `gh pr checkout` lands, it sees the base version while `gh pr diff` shows it the change — enough to produce a confident "this new function has no callers" that is an artifact of the race and that you cannot tell from a real finding without re-reading everything yourself.
 
 Its value is not thoroughness — step 1a's engine is more thorough. It is **independent discovery**: it cannot inherit a framing, an assumption or a mistake from this conversation, so it can find what every reviewer sharing your context was primed to miss. That is the one failure mode the user cannot see, so do not economise here by folding this into another reviewer.
 
 Be exact about what it does not buy. It reports before step 4a and you adjudicate its findings, so it is no check on your own verdict: a finding you refute wrongly dies with your refutation. Independence in discovery, not in judgement — which is what the disagreement rule below exists to compensate for.
 
-It gets no context beyond what is on GitHub and in the repository: none of this conversation, none of your findings, none of the reasoning or measurements behind the change, and no memory files. Its prompt contains only the following, with `<repo>` and the project description taken from the profile, and the defect-class line dropped if the profile names none:
+Give it as little context as the harness allows: none of this conversation, none of your findings, and none of the reasoning or measurements behind the change. **You cannot withhold everything, so do not claim to.** The harness injects `CLAUDE.md` and the user's memory index into a subagent whatever its prompt says, which means two leaks you have to account for rather than deny:
+
+- In a repository whose profile *is* `CLAUDE.md` (step 0's third fallback), the independent reviewer reads the same profile you are reasoning from. Its independence is then from your conversation only, not from your framing.
+- A memory file recording earlier feedback **about this very change** reaches it verbatim. If one exists, say so in the report: `Independent` is weighted at step 4a as the strongest agreement precisely because it shared no context, and that weighting is wrong when it did.
+
+Its prompt contains only the following, with `<owner/repo>`, the absolute path of the checkout and the project description filled in. Take the description and the defect class from the profile; with no profile, write the description from the repository itself and drop the defect-class and idioms lines rather than leaving the placeholders in:
 
 ```
-You are a senior engineer reviewing pull request #<number> of the <repo>
-repository (<one-sentence description of what the project is>). The repository
-is checked out in the current working directory. You have no other context: form
-your own view from the code.
+You are a senior engineer reviewing pull request #<number> of the <owner/repo>
+repository (<one-sentence description of what the project is>). The repository is
+checked out at <absolute path> — cd there first; it is not necessarily the
+directory you start in. You have no other context: form your own view from the code.
 
-- Read the change with `gh pr view <number>` and `gh pr diff <number>`. Read any
-  file in the repository you need to understand the surrounding code and its callers.
+- Read the change with `gh pr view <number> --repo <owner/repo>` and
+  `gh pr diff <number> --repo <owner/repo>`. Read any file in the repository you
+  need to understand the surrounding code and its callers.
 - The PR description states what the change does and what it was validated against.
   Treat those statements as claims to check against the code, not as facts.
 - <the defect class this project gets wrong most often, from the profile>
@@ -109,20 +117,26 @@ Verify each finding against the code: **Confirmed**, **Refuted**, or **Unverifie
 
 ### 1d. Challenge the approach (conditional)
 
-The reviewers above all assume the approach and hunt for defects inside it. Codex has a second mode that questions the approach itself:
+The reviewers above all assume the approach and hunt for defects inside it. Codex's second review mode can be pointed at the approach itself:
 
 ```bash
 node "$(ls -d ~/.claude/plugins/cache/openai-codex/codex/*/scripts/codex-companion.mjs | sort -V | tail -1)" \
   adversarial-review --wait --base origin/<base> --scope branch <focus text>
 ```
 
-Unlike `review`, this one takes focus text — use it to name what the change is trying to achieve, so the challenge lands on the real design question rather than a generic one.
+**Run it with `run_in_background: true`,** as in step 1b. The `--wait` and `--background` options are parsed but the companion always runs the review in the foreground, so the flag is a no-op: backgrounding comes from the Bash call or not at all, and a foreground call is killed at 600 s, which a branch-scope review can exceed.
 
-**Run it when the PR introduces or changes an approach**: a new module, a new data structure, a rewrite of an existing path, a change to how something is stored or serialized, a new dependency.
+**If it is unavailable or it fails** — the script is missing, `setup --json` reports not ready, or the call times out — do not block the review. Mark `Design ✗` with the reason and continue, exactly as step 1b does for the defect pass. That is a gap; `skipped` at step 5 is only for a run you chose not to make.
 
-**Skip it** for a bug fix, a pin bump, a documentation change, a test addition, or a release PR. There "is this the right design" is noise, and noise in a review report costs the reader attention that the real findings need. Say in one line which you did and why.
+**What this mode actually is.** The design framing lives in the plugin's `/codex:adversarial-review` command file, which this invocation bypasses. What reaches Codex is the companion's own template: an adversarial pass over implementation failure modes — auth, data loss, rollback, races, version skew — that requires every finding to carry a file and a line range. So the focus text is the only real lever you have on it. Expect located findings, expect some to duplicate step 1b, and **merge a duplicate into the 1b finding rather than re-labelling it as approach-level** — a defect wearing a design label is what turns an ordinary bug into a **Needs rework** verdict it does not deserve.
 
-Its findings are about design, so they rarely map to `file:line`. Record them against the approach, severity **risk** or **suggestion**, source `Codex (design)`. A confirmed design objection is what justifies the **Needs rework** verdict at step 4a — the one verdict the other reviewers almost never produce. Verify it as sceptically as any other finding: an objection to a design that has already been validated against real data is refuted by that evidence, not adopted out of deference.
+Use the focus text to name what the change is trying to achieve and the design question you want challenged. Without it the run is a second defect pass.
+
+**Run it when the PR introduces or changes an approach**: a new module, a new data structure, a rewrite of an existing path, a change to how something is stored or serialized, a new dependency. **Skip it** for a bug fix, a pin bump, a documentation change, a test addition, or a release PR, where "is this the right design" is noise that costs the reader attention the real findings need.
+
+That decision needs the diff, which you do not have yet from title and labels alone — a PR labelled `bug` whose fix adds a module needs the run. Get it from one `gh pr diff <number> --stat` before deciding, and state the decision and its reason at step 6, not on the PR: the reviewers line carries only `skipped`.
+
+Record a finding that is genuinely about the approach with severity **Design objection**, location `the approach`, and source `Design`, keeping the file and line range the tool gave if there is one. A confirmed Design objection blocks (step 4a) and is what justifies the **Needs rework** verdict — the one verdict the other reviewers almost never produce. Verify it as sceptically as any other finding: an objection to a design that has already been validated against real data is refuted by that evidence, not adopted out of deference.
 
 ### 2. Gather context
 
@@ -201,7 +215,7 @@ Build one deduplicated list of findings:
   - **severity**: Bug, Guideline violation, **Design objection**, or Suggestion (ponytail findings are always Suggestions). A confirmed Design objection is the approach being wrong, so it blocks like a Bug — never fold one into a Suggestion to avoid that, which is the one mislabelling that lets a **Needs rework** PR through `merge-pr`'s gate.
   - **location**: `file:line`, or `the approach` for a Design objection that does not sit at one
   - **issue**: one line, with the concrete failing input or scenario
-  - **raised by**: every source that raised it (`Lead` for your own review, `Code review`, `Independent`, `Codex`, `Codex (design)`, `Simplicity`, `CodeRabbit`, or a named human commenter). Never write "Claude". Agreement between reviewers that did not share context raises confidence most — `Independent` and `Codex` agreeing is stronger evidence than `Lead` and `Code review` agreeing, since the latter two share this conversation's framing.
+  - **raised by**: every source that raised it (`Lead` for your own review, `Code review`, `Independent`, `Codex`, `Design`, `Simplicity`, `CodeRabbit`, or a named human commenter). Never write "Claude". Agreement between reviewers that did not share context raises confidence most — `Independent` and `Codex` agreeing is stronger evidence than `Lead` and `Code review` agreeing, since the latter two share this conversation's framing.
   - **verdict** and a one-line reason
   - **action**: *fix before merge* (Confirmed Bug, Guideline violation or Design objection), *optional* (Confirmed Suggestion), *settle first* (Unverified, with what would settle it, and a refuted Bug the independent review still disputes), or *none* (Refuted)
 - Decide the overall verdict:
