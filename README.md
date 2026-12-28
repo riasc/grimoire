@@ -6,6 +6,7 @@ A personal Claude Code plugin marketplace.
 
 - **github-workflow** — PR workflow as three skills: `create-pr`, `review-pr`, `merge-pr`. Handles branching, labels, the multi-reviewer review report, the CHANGELOG entry and the QC checklist. Language-agnostic: per-project settings come from `.agents/project.md`.
 - **cpp-expert** — C++ best practices skill (`cpp-coding-standards`) derived from the C++ Core Guidelines. Auto-loads when reviewing or writing C++.
+- **peer-review** — Review skills for authors' own manuscripts. Currently `pre-submission-review`: rebuilds the paper's argument, checks stated gaps and claims against the literature (OpenAlex, Crossref), and writes a Markdown report with a readiness verdict. Work in progress, not yet tested on a real manuscript.
 
 ## Install
 
@@ -13,6 +14,7 @@ A personal Claude Code plugin marketplace.
 /plugin marketplace add riasc/grimoire
 /plugin install github-workflow@grimoire
 /plugin install cpp-expert@grimoire
+/plugin install peer-review@grimoire
 ```
 
 An install is scoped `user` (every project on the machine), `project`, or
@@ -106,10 +108,16 @@ grimoire/
     │       ├── create-pr/SKILL.md
     │       ├── review-pr/SKILL.md
     │       └── merge-pr/SKILL.md
-    └── cpp-expert/
+    ├── cpp-expert/
+    │   ├── .claude-plugin/plugin.json
+    │   └── skills/
+    │       └── cpp-coding-standards/SKILL.md
+    └── peer-review/
         ├── .claude-plugin/plugin.json
         └── skills/
-            └── cpp-coding-standards/SKILL.md
+            └── pre-submission-review/
+                ├── SKILL.md
+                └── references/
 ```
 
 Skills are discovered from `skills/<name>/SKILL.md`, each with `name` and

@@ -1,0 +1,7 @@
+{
+  "name": "peer-review",
+  "description": "Review skills for authors' own manuscripts. Currently: pre-submission review (argument reconstruction, gap and claim checks against the literature, readiness verdict). Planned: revision review.",
+  "author": {
+    "name": "riasc"
+  }
+}

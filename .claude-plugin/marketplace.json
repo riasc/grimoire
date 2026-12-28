@@ -13,6 +13,11 @@
       "name": "cpp-expert",
       "source": "./plugins/cpp-expert",
       "description": "C++ best practices skill (C++ Core Guidelines) for reviewing and writing modern C++."
+    },
+    {
+      "name": "peer-review",
+      "source": "./plugins/peer-review",
+      "description": "Review skills for authors' own manuscripts. Currently: pre-submission review (argument reconstruction, gap and claim checks against the literature, readiness verdict)."
     }
   ]
 }
